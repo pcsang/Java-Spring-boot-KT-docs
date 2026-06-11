@@ -2,7 +2,7 @@
 
 > **Confidence levels:**  
 > `──►` Confirmed from screenshots · `- -►` Inferred (not yet confirmed from code)  
-> Generated 2026-06-08 from build.gradle + application.yaml captures only.
+> Generated 2026-06-08; updated 2026-06-12 — bds-otp fully captured (controllers + service layer); dhp-hc config/ confirmed (6 API paths).
 
 ---
 
@@ -283,23 +283,22 @@ bds-we/src/.../rest/             ← any additional REST clients
 bds-we/src/.../config/           ← config classes (WebClientConfig, security config)
 ```
 
-### Gap 2 — bds-otp API surface
-**Missing:** What OTP endpoints are exposed? What is the full request/response flow?  
-**Why it matters:** bds-otp is called by the BDS frontend but we don't know its API contract.  
-**Capture these files:**
-```
-bds-otp/src/.../controller/      ← ALL controller classes
-bds-otp/src/.../service/         ← OTP generation/validation services
-```
+### Gap 2 — bds-otp API surface — RESOLVED ✓
+Controllers and full service implementation captured.
+- `OtpControllerV1` `/v1`: `generateUniqueURL`, `validateSessionId`, `validateDob`, `requestOtp`, `validateOtp`
+- `SeamlessEnrollmentControllerV1` `/seamless`: `getMemberInfo`, `requestOtpWithType`, `validateOtpWithType`
+- ForgeRock call chains: DHP_MFA 2-step (standard) + LiteLogin 3-step (seamless)
+- Analytics: 12 funnel/audit events (full table in `analysis/bds-otp/ANALYSIS.md`)
+- PII masking on all responses (phone last-4, email `*******`)
 
-### Gap 3 — dhp-hc FHIR endpoints
-**Missing:** What FHIR resources and operations are exposed? What FHR backend does it call?  
-**Why it matters:** dhp-hc is a FHIR gateway — without the FHIR provider/resource classes, the API surface is unknown.  
+### Gap 3 — dhp-hc FHIR endpoints (partially addressed)
+**Confirmed (2026-06-12):** `config/` captured — 6 API path groups (`/auth/**`, `/r4/**`, `/fhir/**`, `/external-sources`, `/terms-and-conditions`, `/healthcheck/**`); PII log masking (`MaskingPatternLayoutConfig`); Dynatrace `traceparent`/`tracestate` headers wired in Swagger.  
+**Still missing:** FHIR resource providers and FHR REST client — backend call targets unknown.  
 **Capture these files:**
 ```
 dhp-hc/src/.../provider/         ← FHIR resource providers (Patient, Coverage, etc.)
-dhp-hc/src/.../rest/             ← REST clients calling the FHR backend
-dhp-hc/src/.../config/           ← FhirContext / server config
+dhp-hc/src/.../clients/          ← FhirProxyClient.kt, OAuthClient.kt
+dhp-hc/src/.../controller/       ← HCFhirProxyController, HCAuthController
 ```
 
 ### Gap 4 — dhp-drug database config
@@ -360,12 +359,15 @@ xiam-waa        ──► ForgeRock Security Admin API  (user lifecycle)
 All 6 domain services ──► ForgeRock CIAM  (auth)
 bds-we          ──► Azure AD  (inbound auth)
 dhp-hc          ──► DHP OAuth Proxy  (auth)
+bds-otp         ──► ForgeRock DHP_MFA tree  (standard: 2-step getAuthId → requestOtp)
+bds-otp         ──► ForgeRock LiteLogin tree  (seamless: 3-step getAuthId → requestOtp(type) → requestNotToResendOtp)
+bds-otp         ──► LiteLogin  (SMS path: fetchSessionCookiesFromLiteLogin post-validate)
 
-bds-otp, bds-we ──► DHP Analytics Service  (async)
+bds-otp, bds-we ──► DHP Analytics Service  (async; bds-otp fires 12 funnel/audit events)
 bds-assessment  ──► Apache Kafka  (SNP/non-SNP events)
 ```
 
 ---
 
-*Architecture derived from build.gradle + application.yaml screenshots only.  
-Dashed arrows are inferred — capture controller/service screenshots to confirm.*
+*Architecture derived from build.gradle + application.yaml screenshots; enriched with controller/service captures (bds-otp complete, dhp-hc partial).  
+Dashed arrows are inferred — capture bds-we service/controller screenshots to confirm BFF routing.*
