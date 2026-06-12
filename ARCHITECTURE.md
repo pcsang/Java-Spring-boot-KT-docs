@@ -2,7 +2,7 @@
 
 > **Confidence levels:**  
 > `──►` Confirmed from screenshots · `- -►` Inferred (not yet confirmed from code)  
-> Generated 2026-06-08; updated 2026-06-12 — bds-otp fully captured (controllers + service layer); dhp-hc config/ confirmed (6 API paths).
+> Generated 2026-06-08; updated 2026-06-12 — bds-otp fully captured; bds-we confirmed no domain-service calls; dhp-hc clients+providers confirmed (external payer FHIR proxy); bds-assessment controllers+Kafka payload confirmed.
 
 ---
 
@@ -54,6 +54,7 @@ flowchart TB
         Vericred["Vericred / Ideon\nprovider network SaaS"]
         BluBtn["CMS Blue Button\nMedicare claims"]
         Medicare["Medicare\npresale API"]
+        ExtPayers["External Payer FHIR\nUnited · Aetna · Anthem\nCarePlus (+ test sources)"]
         LiteLogin["Lite-Login\nidentity service"]
         CenterWell["CenterWell\nPatient Search"]
         Analytics["DHP Analytics\nService"]
@@ -130,6 +131,8 @@ flowchart TB
     dhp_drug -->|OTC · OML · Allergies\nPSH via Apigee| Apigee
     dhp_drug -->|feature flags| LD
     dhp_hc -->|APM telemetry| AzureAI
+    dhp_hc -->|FHIR proxy\nBlue Button| BluBtn
+    dhp_hc -->|FHIR proxy\nper payer| ExtPayers
 
     %% Infrastructure
     bds_demo --> SQLSvr
@@ -227,6 +230,7 @@ EXTERNAL APIs
   Lite-Login             ◄── bds-otp
   Apache Kafka           ◄── bds-assessment  (SNP / non-SNP events)
   Azure App Insights     ◄── dhp-hc
+  External Payer FHIR    ◄── dhp-hc  (Blue Button, United, Aetna, Anthem, CarePlus; PKCE auth_code + refresh)
 
 INFRASTRUCTURE
   SQL Server  ◄── bds-demo · bds-we · bds-assessment · bds-otp
@@ -281,15 +285,12 @@ Controllers and full service implementation captured.
 - Analytics: 12 funnel/audit events (full table in `analysis/bds-otp/ANALYSIS.md`)
 - PII masking on all responses (phone last-4, email `*******`)
 
-### Gap 3 — dhp-hc FHIR endpoints (partially addressed)
-**Confirmed (2026-06-12):** `config/` captured — 6 API path groups (`/auth/**`, `/r4/**`, `/fhir/**`, `/external-sources`, `/terms-and-conditions`, `/healthcheck/**`); PII log masking (`MaskingPatternLayoutConfig`); Dynatrace `traceparent`/`tracestate` headers wired in Swagger.  
-**Still missing:** FHIR resource providers and FHR REST client — backend call targets unknown.  
-**Capture these files:**
-```
-dhp-hc/src/.../provider/         ← FHIR resource providers (Patient, Coverage, etc.)
-dhp-hc/src/.../clients/          ← FhirProxyClient.kt, OAuthClient.kt
-dhp-hc/src/.../controller/       ← HCFhirProxyController, HCAuthController
-```
+### Gap 3 — dhp-hc FHIR endpoints — RESOLVED ✓
+Clients and providers fully captured (2026-06-12).
+- **`FhirProxyClient.kt`**: GET + POST to any FHIR URL; Content-Type `application/fhir+json`; Bearer token from `OAuthClient`
+- **`OAuthClient.kt`**: 3 grant types — APIM token (DHP platform), authorization_code (with PKCE), refresh_token; 3 auth modes (client_secret_basic / client_secret_post / default)
+- **External payer sources**: `FhirExternalSourceInformationProvider.getSources()` — prod: Blue Button, United, Aetna, Anthem, CarePlus; full test set adds Humana, Cigna, 1Up, Centene, Onyx, CNSI, UPMC, RMHP, Sierra, HealthX/Peoples
+- **Still missing (controllers/managers):** `HCFhirProxyController.kt`, `HCAuthController.kt`, `FhirProxyManager.kt` — exact routing logic unknown but external call targets are now confirmed
 
 ### Gap 4 — dhp-drug database config
 **Missing:** SQL Server datasource block was not visible in 6 application.yaml screenshots.  
@@ -309,13 +310,12 @@ bds-provider/src/.../controller/  ← DhpProviderServiceControllerV5–V9
 bds-provider/src/.../config/      ← ALL 17 config classes
 ```
 
-### Gap 6 — bds-assessment Kafka topology
-**Missing:** Are assessment completions published or consumed? What message format?  
-**Capture these files:**
-```
-bds-assessment/src/.../kafka/     ← producer/consumer classes
-bds-assessment/src/.../service/   ← service classes that publish events
-```
+### Gap 6 — bds-assessment Kafka topology — RESOLVED ✓
+Controllers, config, Kafka service, and message DTOs captured (2026-06-12).
+- **Producer only** (no consumers found): `KafkaService` publishes to SNP or non-SNP topic based on member SNP flag
+- **`AssessmentMessage` payload**: `id`, `memberGenKey`, `masterPersonId`, `isSNP` (boolean), `consumer`, `templateId`, `templateName`, `assessmentDate` (LocalDateTime), `List<Survey>`
+- **KafkaConfig**: `@ConfigurationProperties(prefix = "kafka.properties")` — retries, batchSize, lingerMs, bufferMemory, acks, saslMechanism, securityProtocol
+- **KafkaService enrichment**: calls `DemographicsRestClient` (bds-demo) before publishing — demographic data embedded in message
 
 ### Gap 7 — dhp-drug REST clients & controllers
 **Missing:** API surface (controller routes) and how each of the 8+ upstream providers is called.  
@@ -326,11 +326,12 @@ dhp-drug/src/main/java/.../controller/  ← MyrxControllerV3-V5, OmlMedicationCo
 ```
 
 ### Gap 8 — bds-pharmacy & bds-assessment controllers
-**Missing:** API surface — what endpoints are exposed?  
+**bds-assessment**: `AssessmentApiController` (v1: GET/POST/DELETE — answers + assessments + ETL) and `AssessmentApiControllerV2` (v2: GET/POST — adds CgxSurvey types) captured. Exact route paths unclear from screenshots.  
+**bds-pharmacy**: controllers still pending.  
 **Capture these files:**
 ```
 bds-pharmacy/src/.../controller/
-bds-assessment/src/.../controller/
+bds-assessment/src/.../controller/   ← re-read at higher zoom for exact routes
 ```
 
 ---
@@ -354,10 +355,12 @@ bds-otp         ──► ForgeRock LiteLogin tree  (seamless: 3-step getAuthId 
 bds-otp         ──► LiteLogin  (SMS path: fetchSessionCookiesFromLiteLogin post-validate)
 
 bds-otp, bds-we ──► DHP Analytics Service  (async; bds-otp fires 12 funnel/audit events)
-bds-assessment  ──► Apache Kafka  (SNP/non-SNP events)
+bds-assessment  ──► Apache Kafka  (SNP/non-SNP events; AssessmentMessage payload — memberGenKey, masterPersonId, isSNP, consumer, templateId, assessmentDate, List<Survey>; KafkaService calls bds-demo first to enrich message)
+dhp-hc          ──► Blue Button (CMS)  (FHIR proxy; OAuth2 authorization_code + PKCE)
+dhp-hc          ──► United · Aetna · Anthem · CarePlus  (FHIR proxy per payer; same OAuth2 flow)
 ```
 
 ---
 
-*Architecture enriched with controller/service captures: bds-otp complete, bds-we complete, dhp-hc partial.  
-bds-we confirmed NOT to proxy to domain services — inferred arrows removed. Remaining dashed arrows: none.*
+*Architecture enriched with controller/service captures: bds-otp complete, bds-we complete, dhp-hc clients+providers complete (controllers still missing), bds-assessment controllers+Kafka complete.  
+bds-we confirmed NOT to proxy to domain services — inferred arrows removed. dhp-hc external payer FHIR sources confirmed. Remaining dashed arrows: none.*
