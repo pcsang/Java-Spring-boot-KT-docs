@@ -88,13 +88,8 @@ flowchart TB
     bds_we -->|patient search| CenterWell
     bds_we -->|async fire-and-forget| Analytics
 
-    %% BFF → Domain  (INFERRED — bds-we controller/service files not yet captured)
-    bds_we -.->|"⚠ inferred\n(BFF routing not yet confirmed)"| bds_assessment
-    bds_we -.->|inferred| bds_otp
-    bds_we -.->|inferred| bds_pharmacy
-    bds_we -.->|inferred| bds_provider
-    bds_we -.->|inferred| dhp_drug
-    bds_we -.->|inferred| dhp_hc
+    %% BFF → Domain  (CONFIRMED: bds-we does NOT call domain services directly)
+    %% bds-we aggregates from Core API, CenterWell, ForgeRock Security Admin only
 
     %% Domain → Auth
     bds_assessment -->|JWT validation| FR
@@ -172,8 +167,8 @@ BFF / EXPERIENCE LAYER
   │  SQL Server · jOOQ · Liquibase  │  │  PlainID PBAC                │
   └──────────────┬──────────────────┘  └──────────────────────────────┘
                  │
-                 │  ⚠ INFERRED — bds-we service/controller files not yet captured
-                 │
+                 │  ✓ CONFIRMED — bds-we does NOT proxy to domain services.
+                 │    Aggregates directly: Core API v1/v3, CenterWell, ForgeRock Security Admin.
 
 DOMAIN SERVICES
   ┌──────────────────┐  ┌──────────────────┐  ┌────────────────────────┐
@@ -272,16 +267,11 @@ INFRASTRUCTURE
 
 The following gaps limit diagram accuracy. Screenshots are ordered by impact.
 
-### Gap 1 — bds-we BFF routing (HIGHEST IMPACT)
-**Missing:** Which backend services does bds-we actually call?  
-**Why it matters:** bds-we is the frontend gateway; without this, all BFF→domain arrows are inferred.  
-**Capture these files:**
-```
-bds-we/src/.../service/          ← ALL service classes (OnboardingService etc.)
-bds-we/src/.../controller/       ← any additional controllers beyond the 5 captured
-bds-we/src/.../rest/             ← any additional REST clients
-bds-we/src/.../config/           ← config classes (WebClientConfig, security config)
-```
+### Gap 1 — bds-we BFF routing — RESOLVED ✓
+Service layer fully captured (2026-06-12). **Key finding:** bds-we makes zero calls to peer domain services.
+- Calls confirmed: Core API v1 (own OAuth2 + encrypted body), Core API v3 (ForgeRock token), CenterWell Patient Search (Azure AD), ForgeRock Security Admin (user lookup), DHP Analytics (async)
+- Per-application Core API credentials stored in SQL DB (fetched via `OnboardingRepository`)
+- All 6 inferred BFF→domain arrows (bds-otp, bds-assessment, bds-pharmacy, bds-provider, dhp-drug, dhp-hc) have been **removed** from the diagram — not confirmed, and no evidence they exist
 
 ### Gap 2 — bds-otp API surface — RESOLVED ✓
 Controllers and full service implementation captured.
@@ -369,5 +359,5 @@ bds-assessment  ──► Apache Kafka  (SNP/non-SNP events)
 
 ---
 
-*Architecture derived from build.gradle + application.yaml screenshots; enriched with controller/service captures (bds-otp complete, dhp-hc partial).  
-Dashed arrows are inferred — capture bds-we service/controller screenshots to confirm BFF routing.*
+*Architecture enriched with controller/service captures: bds-otp complete, bds-we complete, dhp-hc partial.  
+bds-we confirmed NOT to proxy to domain services — inferred arrows removed. Remaining dashed arrows: none.*
