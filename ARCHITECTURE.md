@@ -2,7 +2,7 @@
 
 > **Confidence levels:**  
 > `──►` Confirmed from screenshots · `- -►` Inferred (not yet confirmed from code)  
-> Generated 2026-06-08; updated 2026-06-12 — bds-otp fully captured; bds-we confirmed no domain-service calls; dhp-hc clients+providers confirmed (external payer FHIR proxy); bds-assessment controllers+Kafka payload confirmed.
+> Generated 2026-06-08; updated 2026-06-15 — bds-provider config+controllers+REST clients confirmed (Gap 5 resolved); MipService renamed to MlpService (Machine Learning Platform, direct — no longer via Apigee); EPSS + PFP dependencies confirmed.
 
 ---
 
@@ -45,7 +45,9 @@ flowchart TB
     %% ── External APIs ───────────────────────────────────────────────
     subgraph External["External APIs"]
         CoreAPI["DHP Core API\nmember identity"]
-        Apigee["Apigee Hybrid\nPDS · OTC · OML · PSH\nGeoByZip · MMP+ · MIP"]
+        Apigee["Apigee Hybrid\nPDS · OTC · OML · PSH\nGeoByZip · MMP+ · GetPCP"]
+        MLP["MLP Service\nML provider scoring\nPOST /provider/score"]
+        EPSS["EPSS + PFP\nEnterprise Provider Search\nPreferred Provider File"]
         GoogleGeo["Google Geocoding\nmaps.googleapis.com"]
         PharmFinder["Pharmacy Finder\nOAuth2 client-credentials"]
         Coveo["Coveo REST\nSearch v2"]
@@ -125,7 +127,9 @@ flowchart TB
     bds_provider -->|provider network| Vericred
     bds_provider -->|Medicare claims| BluBtn
     bds_provider -->|Medicare presale| Medicare
-    bds_provider -->|PDS · GeoByZip\nMMP+ · MIP · GetPCP| Apigee
+    bds_provider -->|PDS · GeoByZip\nMMP+ · GetPCP| Apigee
+    bds_provider -->|ML scoring| MLP
+    bds_provider -->|EPSS + PFP| EPSS
     dhp_drug -->|drug interactions| FDB
     dhp_drug -->|prescriptions| HPIE
     dhp_drug -->|OTC · OML · Allergies\nPSH via Apigee| Apigee
@@ -213,13 +217,15 @@ IDENTITY & AUTH
 
 EXTERNAL APIs
   Apigee Hybrid  (*-apicgw.humana.com)
-    bds-provider ──► PDS · GeoByZip · MMP Plus · MIP Service
+    bds-provider ──► PDS · GeoByZip · MMP Plus · GetPCP
     dhp-drug     ──► OTC · OML · Allergies/PSH
   DHP Core API           ◄── bds-we · bds-assessment · bds-otp · bds-pharmacy · dhp-drug
   Google Maps Geocoding  ◄── bds-provider · bds-pharmacy
-  Vericred / Ideon       ◄── bds-provider
-  CMS Blue Button        ◄── bds-provider
-  Medicare presale       ◄── bds-provider
+  Vericred / Ideon       ◄── bds-provider  (API key `Vericred-Api-Key`; Accept-Version: v7; search + NPI lookup + Medicare plan lookup)
+  CMS Blue Button        ◄── bds-provider  (care team info; GET by specialty + date range; propagates caller token)
+  Medicare presale       ◄── bds-provider  (IBM API Connect; x-ibm-client-id/secret; getPlanDetails, getPlanIdsPerYear, getApprovedPlans)
+  MLP Service            ◄── bds-provider  (Machine Learning Platform; POST /provider/score; bulk provider IDs → MlpScoreDTO list)
+  EPSS + PFP             ◄── bds-provider  (Enterprise Provider Search + Preferred Provider File; DHP internal; via dhp-epss-pfp-utils)
   FDB First Databank     ◄── dhp-drug
   HPIE (Google IAP)      ◄── dhp-drug
   LaunchDarkly           ◄── dhp-drug
@@ -301,14 +307,15 @@ dhp-drug/src/main/resources/application-dev.yaml    ← profile-specific yaml
 dhp-drug/src/main/java/.../config/                  ← datasource config classes
 ```
 
-### Gap 5 — bds-provider REST client implementations
-**Missing:** Request/response formats and actual call patterns for all 13 REST clients.  
-**Capture these files:**
-```
-bds-provider/src/.../rest/        ← ALL 14 REST client classes
-bds-provider/src/.../controller/  ← DhpProviderServiceControllerV5–V9
-bds-provider/src/.../config/      ← ALL 17 config classes
-```
+### Gap 5 — bds-provider REST client implementations — RESOLVED ✓
+Config (18 files), controllers (V5/V7/V8/V9 + HealthCheck), and REST clients (14) captured (2026-06-15).
+- **API surface**: 4 versioned controllers — `/provider/v5` (nearby search + care team CRUD + networks), `/provider/v7` (PCP list + update), `/provider/v8` (PCP with EPSS feature flag toggle + network/future), `/provider/v9` (PCP)
+- **MipService renamed → MlpService**: now calls `MLP_SERVICE_URL` directly (not Apigee); POST `/provider/score` → `List<MlpScoreDTO>` for ML-based provider scoring
+- **Vericred**: primary search backend; `Vericred-Api-Key` header; health-checked (NPI 00001 probe); `/providers/search`, `/providers/{npi}`, `/plans/medadv/{id}`, `/zip_counties`
+- **Medicare**: IBM API Connect gateway (`x-ibm-client-id` + `x-ibm-client-secret`); getPlanDetails, getPlanIdsPerYear, getApprovedPlans
+- **Blue Button**: care team info by specialty + date range; propagates caller's security headers
+- **EPSS + PFP** (via `dhp-epss-pfp-utils`): V8 has live `useEpss` feature flag to switch between EPSS and legacy PCP path; PFP used for `/pcp/network/future`
+- **`ProviderDirectorySearchRestClient` screenshots unreadable** — role inferred from exception types in V8 controller
 
 ### Gap 6 — bds-assessment Kafka topology — RESOLVED ✓
 Controllers, config, Kafka service, and message DTOs captured (2026-06-12).
@@ -358,9 +365,19 @@ bds-otp, bds-we ──► DHP Analytics Service  (async; bds-otp fires 12 funnel
 bds-assessment  ──► Apache Kafka  (SNP/non-SNP events; AssessmentMessage payload — memberGenKey, masterPersonId, isSNP, consumer, templateId, assessmentDate, List<Survey>; KafkaService calls bds-demo first to enrich message)
 dhp-hc          ──► Blue Button (CMS)  (FHIR proxy; OAuth2 authorization_code + PKCE)
 dhp-hc          ──► United · Aetna · Anthem · CarePlus  (FHIR proxy per payer; same OAuth2 flow)
+
+bds-provider    ──► Vericred  (primary provider search; API key Vericred-Api-Key; Accept-Version: v7; search + NPI + Medicare plan network)
+bds-provider    ──► CMS Blue Button  (care team info; GET specialty+date; propagates caller token)
+bds-provider    ──► Medicare (IBM API Connect)  (x-ibm-client-id/secret; plan details, plan IDs per year, approved plans)
+bds-provider    ──► Google Maps Geocoding  (maps.googleapis.com; DHP_PROVIDER_SVC_GOOGLE_API_KEY)
+bds-provider    ──► Apigee Hybrid  (PDS / GeoByZip / MMP Plus / GetPCP — each with per-service Apigee xapi key/subdomain)
+bds-provider    ──► MLP Service  (Machine Learning Platform; POST /provider/score; bulk scoring → MlpScoreDTO)
+bds-provider    ──► EPSS (Enterprise Provider Search Service)  (v2004; DHP internal; EPSS_CONFIG_HOSTNAME; V8 feature-flag gated)
+bds-provider    ──► PFP (Preferred Provider File) Shared Service  (DHP internal; PFP_CONFIG_HOSTNAME; port 48022; customerId 107)
+bds-provider    ──► bds-demo  (DemographicsRestClient — member demographics enrichment)
 ```
 
 ---
 
-*Architecture enriched with controller/service captures: bds-otp complete, bds-we complete, dhp-hc clients+providers complete (controllers still missing), bds-assessment controllers+Kafka complete.  
-bds-we confirmed NOT to proxy to domain services — inferred arrows removed. dhp-hc external payer FHIR sources confirmed. Remaining dashed arrows: none.*
+*Architecture enriched with controller/service captures: bds-otp complete, bds-we complete, dhp-hc clients+providers complete (controllers still missing), bds-assessment controllers+Kafka complete, bds-provider config+controllers+REST clients complete (Gap 5 resolved).  
+bds-we confirmed NOT to proxy to domain services — inferred arrows removed. dhp-hc external payer FHIR sources confirmed. MipService renamed to MlpService (Machine Learning Platform). Remaining open: dhp-drug (Gaps 4+7), bds-pharmacy controllers (Gap 8).*
