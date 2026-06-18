@@ -13,7 +13,7 @@ Humana DHP uses ForgeRock as the identity backbone for all CIAM operations. The 
 
 - **Realm**: An isolated identity domain. `company_realm` is the service account realm; misconfiguring the realm in a token request returns 401 with no helpful error.
 - **OAuth2 Client Credentials Grant**: Machine-to-machine flow — no user involved. Client ID + secret exchanged for an access token at the token endpoint.
-- **JWT Bearer Validation**: Inbound tokens are validated by ForgeRock against the issuer, audience, and signature. The service trusts ForgeRock's verdict.
+- **JWT Bearer Validation**: Inbound tokens are validated by ForgeRock against the issuer, audience, and signature. The service trusts ForgeRock's decision.
 - **Access Token**: Short-lived opaque or JWT token scoped to specific operations. Passed as `Authorization: Bearer <token>`.
 - **Security Admin API**: ForgeRock's REST API for user lifecycle — not OAuth, but an administrative HTTP API requiring admin credentials or a privileged token.
 - **Authentication Tree / Journey**: ForgeRock's flow-based auth configuration. Determines what happens when a credential is presented. Changes here affect all services silently.
